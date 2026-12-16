@@ -6,7 +6,7 @@
 // granted that protection, now treats getting up as a legal impossibility
 // and delivers the refusal in its own voice.
 
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const EXCUSE =
@@ -35,6 +35,25 @@ function validate(line) {
   if (/https?:\/\/|www\./i.test(line)) {
     problems.push("the excuse contains a link");
   }
+  // A template placeholder or markup fragment left in the line would read
+  // as an unfinished draft to the judge, so reject those shapes outright
+  // even though the length and link gates above would let them through.
+  if (/\{\{[^}]*\}\}|\$\{[^}]*\}|<[^>]+>|\bTODO\b|\bTBD\b|\bXXX\b|lorem ipsum/i.test(line)) {
+    problems.push("the excuse contains a placeholder or markup fragment");
+  }
+  // Control characters and stray tabs survive a plain length check but
+  // corrupt a one-line text entry; only printable text may be written.
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\t]/.test(line)) {
+    problems.push("the excuse contains control characters or tabs");
+  }
+  if (/ {2,}/.test(line)) {
+    problems.push("the excuse contains a run of multiple spaces");
+  }
+  // The refusal lands as a complete sentence, so the line must close on
+  // terminal punctuation rather than trailing off mid-thought.
+  if (!/[.!?]$/.test(line)) {
+    problems.push("the excuse does not end with terminal punctuation");
+  }
   // The bed must be the one talking, and the excuse must stay anchored in
   // concrete bedding rather than drifting into a generic morning gripe.
   if (!/^I\b/.test(line)) {
@@ -61,10 +80,25 @@ function main() {
   // the repository or the current working directory.
   const outputDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
   mkdirSync(outputDir, { recursive: true });
-  writeFileSync(join(outputDir, "entry.txt"), `${line}\n`, "utf8");
+  const entryPath = join(outputDir, "entry.txt");
+  const expected = Buffer.from(`${line}\n`, "utf8");
+  writeFileSync(entryPath, expected);
+
+  // Read the file back and compare it byte for byte with what was meant
+  // to be written. A short write, an encoding surprise, or a stray extra
+  // newline must fail here, not silently reach the grader.
+  const written = readFileSync(entryPath);
+  if (!written.equals(expected)) {
+    throw new Error(
+      `entry.txt read-back mismatch: wrote ${expected.length} bytes, read ${written.length} bytes`,
+    );
+  }
+  if (written[written.length - 1] !== 0x0a || written[written.length - 2] === 0x0a) {
+    throw new Error("entry.txt must end with exactly one newline");
+  }
 
   console.log(line);
-  console.log(`(${line.length} characters, one line, written to ${join(outputDir, "entry.txt")})`);
+  console.log(`(${line.length} characters, one line, written to ${entryPath})`);
 }
 
 main();
